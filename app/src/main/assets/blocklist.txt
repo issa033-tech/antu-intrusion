@@ -1,0 +1,9 @@
+# Un domaine par ligne (les sous-domaines sont bloqués aussi). Remplace/complète cette liste :
+# - traqueurs/pubs : StevenBlack/hosts
+# - stalkerwares : github.com/AssoEchap/stalkerware-indicators (domaines C2)
+doubleclick.net
+googlesyndication.com
+googleadservices.com
+google-analytics.com
+scorecardresearch.com
+adservice.google.com
