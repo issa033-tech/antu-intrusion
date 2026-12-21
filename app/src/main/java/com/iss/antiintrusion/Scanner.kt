@@ -16,6 +16,7 @@ data class AppRisk(
     val sideloaded: Boolean,
     val accessibility: Boolean,
     val deviceAdmin: Boolean,
+    val known: Boolean,
     val score: Int,
 )
 
@@ -29,10 +30,16 @@ object Scanner {
         "com.android.vending", "com.xiaomi.mipicks", "com.miui.packageinstaller",
         "com.sec.android.app.samsungapps", "com.huawei.appmarket", "com.amazon.venezia",
     )
+    private var knownSet: Set<String>? = null
+
+    private fun known(ctx: Context): Set<String> = knownSet ?: ctx.assets.open("stalkerware_packages.txt")
+        .bufferedReader().readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toSet()
+        .also { knownSet = it }
 
     @Suppress("DEPRECATION")
     fun scan(ctx: Context): List<AppRisk> {
         val pm = ctx.packageManager
+        val bad = known(ctx)
         val a11y = (ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager)
             .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
             .map { it.resolveInfo.serviceInfo.packageName }.toSet()
@@ -58,13 +65,22 @@ object Scanner {
                 val side = installer == null || installer !in trustedStores
                 val acc = p.packageName in a11y
                 val adm = p.packageName in admins
+                val kn = p.packageName in bad
                 val score = granted.sumOf { weights[it] ?: 0 } +
-                    (if (side) 2 else 0) + (if (acc) 4 else 0) + (if (adm) 3 else 0)
-                AppRisk(p.packageName, p.applicationInfo.loadLabel(pm).toString(), granted, side, acc, adm, score)
+                    (if (side) 2 else 0) + (if (acc) 4 else 0) + (if (adm) 3 else 0) + (if (kn) 50 else 0)
+                AppRisk(p.packageName, p.applicationInfo.loadLabel(pm).toString(), granted, side, acc, adm, kn, score)
             }
             .filter { it.score > 0 }
             .sortedByDescending { it.score }
     }
+
+    fun globalScore(list: List<AppRisk>): Int {
+        var s = 100
+        for (a in list) s -= when { a.known -> 40; a.score >= 10 -> 6; a.score >= 6 -> 2; else -> 0 }
+        return s.coerceIn(0, 100)
+    }
+
+    fun label(score: Int) = when { score >= 80 -> "Appareil sain"; score >= 50 -> "À surveiller"; else -> "Risque élevé" }
 
     /** Résumé minimal et anonymisé : aucun nom d'utilisateur, aucune donnée personnelle, aucune localisation. */
     fun summary(a: AppRisk) = buildString {
@@ -72,6 +88,7 @@ object Scanner {
         append("Permissions sensibles accordées: ${a.granted.joinToString().ifEmpty { "aucune" }}\n")
         append("Installée hors boutique officielle: ${a.sideloaded}\n")
         append("Service d'accessibilité actif: ${a.accessibility}\n")
-        append("Administrateur d'appareil: ${a.deviceAdmin}")
+        append("Administrateur d'appareil: ${a.deviceAdmin}\n")
+        append("Présente dans la base de stalkerwares connus: ${a.known}")
     }
 }

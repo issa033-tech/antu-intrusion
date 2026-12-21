@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
@@ -13,11 +16,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Surveille l'usage du micro et de la caméra. Android ne révèle pas QUELLE app les utilise : on alerte sur le fait. */
+/** Surveille micro/caméra et les nouvelles installations d'apps. */
 class WatchService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var micActive = false
@@ -37,6 +41,22 @@ class WatchService : Service() {
             alert("Caméra active", "Une application utilise la caméra (id $cameraId).")
         }
     }
+    private val pkgReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val pkg = i.data?.schemeSpecificPart ?: return
+            val updated = i.action == Intent.ACTION_PACKAGE_REPLACED
+            Thread {
+                val r = try { Scanner.scan(c).firstOrNull { it.pkg == pkg } } catch (e: Exception) { null }
+                val name = try { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { pkg }
+                val verb = if (updated) "mise à jour" else "installée"
+                when {
+                    r?.known == true -> alert("ALERTE : stalkerware connu", "$name ($pkg) vient d'être $verb. Désinstalle-la.")
+                    r != null && r.score >= 6 -> alert("App à risque $verb", "$name : risque ${r.score} (${r.granted.joinToString().ifEmpty { "hors boutique" }})")
+                    else -> State.log("${now()} — $name $verb (aucun signal)")
+                }
+            }.start()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -44,20 +64,24 @@ class WatchService : Service() {
         nm.createNotificationChannel(NotificationChannel("watch", "Surveillance", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel("alerts", "Alertes", NotificationManager.IMPORTANCE_HIGH))
         val n = Notification.Builder(this, "watch").setContentTitle("Anti-Intrusion actif")
-            .setContentText("Surveillance du micro et de la caméra").setSmallIcon(android.R.drawable.ic_lock_idle_lock).build()
+            .setContentText("Micro, caméra et nouvelles apps surveillés").setSmallIcon(android.R.drawable.ic_lock_idle_lock).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, n)
         audio = getSystemService(AudioManager::class.java)
         cam = getSystemService(CameraManager::class.java)
         audio.registerAudioRecordingCallback(audioCb, handler)
         cam.registerAvailabilityCallback(camCb, handler)
+        val f = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addAction(Intent.ACTION_PACKAGE_REPLACED); addDataScheme("package") }
+        ContextCompat.registerReceiver(this, pkgReceiver, f, ContextCompat.RECEIVER_EXPORTED)
         State.watchOn.value = true
     }
 
+    private fun now() = SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(Date())
+
     private fun alert(title: String, text: String) {
-        val time = SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(Date())
-        State.log("$time — $title")
+        State.log("${now()} — $title")
         val n = Notification.Builder(this, "alerts").setContentTitle(title).setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.ic_dialog_alert).setAutoCancel(true).build()
         getSystemService(NotificationManager::class.java).notify(nid++, n)
     }
@@ -65,6 +89,7 @@ class WatchService : Service() {
     override fun onDestroy() {
         audio.unregisterAudioRecordingCallback(audioCb)
         cam.unregisterAvailabilityCallback(camCb)
+        try { unregisterReceiver(pkgReceiver) } catch (_: Exception) { }
         State.watchOn.value = false
         super.onDestroy()
     }

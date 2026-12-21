@@ -9,10 +9,8 @@ android {
         applicationId = "com.iss.antiintrusion"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
-        // URL de TON serveur proxy (voir server/proxy.js). Jamais de clé API dans l'app.
-        buildConfigField("String", "PROXY_URL", "\"https://TON-SERVEUR/analyse\"")
+        versionCode = 3
+        versionName = "0.3.0"
     }
     buildTypes {
         release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }

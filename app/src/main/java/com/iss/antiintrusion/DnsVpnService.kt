@@ -68,10 +68,9 @@ class DnsVpnService : VpnService() {
             if (dport != 53) return
             val dns = pkt.copyOfRange(ihl + 8, pkt.size)
             val (name, qend) = parseQuestion(dns) ?: return
-            val resp = if (Blocklist.isBlocked(name)) {
-                State.blocked.value += 1
-                nxdomain(dns, qend)
-            } else forward(dns) ?: return
+            val isBlocked = Blocklist.isBlocked(name)
+            State.logDomain(name, isBlocked)
+            val resp = if (isBlocked) nxdomain(dns, qend) else (forward(dns) ?: return)
             val reply = buildPacket(pkt, ihl, resp)
             synchronized(writeLock) { out.write(reply) }
         } catch (_: Exception) { }
